@@ -1,7 +1,8 @@
 # Alis Build opencode Plugin
 
-This prepared update aligns terminology and artifact reading with the coordinated
-CLI copy pass (proposed CLI 1.174.2). Publish the CLI and plugins together.
+**Security changes in 0.23.0.** Review the new defaults below when upgrading.
+The sample pins this version. Remove any previous broad CLI permissions from
+your host configuration if you want the plugin defaults to apply.
 
 **Connect [opencode](https://opencode.ai) to Alis Build.**
 
@@ -27,24 +28,16 @@ builds, and deploys through the `alis` CLI — the opencode counterpart of the
   on a distinctive match, and stays silent otherwise (registry `search` is reserved for
   explicit "find me a skill" asks); `/capture` saves work just completed in the session
   as a reusable team skill
-- Wake phrases and Skill store matches: the plugin pipes the user message to
-  `alis skills suggest --hook --harness opencode` and appends the answer to the message
-  as an `<alis-skill-hint>` block. Wake phrases ("alis, …", "capture this as a skill")
-  yield deterministic routing instructions and work from any directory. Every other
-  prompt reaches the CLI too, which asks the Skill store to rank it once it passes the
-  CLI's gates (about a second at most; needs `alis` 1.187.18 or later, and with an older
-  `alis` only the plan agent is covered) and notes a match: one skill, or up to three under
-  the plan agent. The note asks the agent to name the skill even when it answers without
-  loading it. The prompt text is sent to the Skill store; `ALIS_SUGGEST_ALWAYS=0` keeps
-  this to wake phrases and the plan agent. The CLI's local word-overlap guesses are dropped, because matching whole prompts suggested
-  unrelated skills too often, and every failure path is silent
+- Local wake phrases for “alis, …” and “capture this as a skill”. No prompt is
+  sent to the CLI for suggestions by default. Set `ALIS_SUGGEST_ALWAYS=0` or
+  `off` to disable these hints too. With `ALIS_SUGGEST_ALWAYS=1`, the plugin
+  sends prompts, the session ID, permission mode and working directory to the
+  CLI. Eligible prompt text goes to the Skill store, including in plan mode.
+  Set this only in workspaces where that sharing is appropriate.
 - Catalogue metadata refreshed quietly at plugin startup with `alis skills sync --cache-only`;
   the plugin never installs or prunes native user skills
-- Strict `alis` CLI auto-approval via the plugin's `permission.ask` hook: clean, single
-  `alis …` commands run without a prompt; chained/redirected commands
-  (`alis define && rm -rf`) and the double-key carve-outs (`--confirm-production`,
-  `--approve`, `blocks|block uninstall --yes`) always stay on a human prompt. Restrict
-  further with a space-separated `ALIS_ALLOWED_SUBCMDS` allowlist
+- Automatic approval for help, version and documentation requests only.
+  All other commands keep the normal host checks unless explicitly configured.
 - An approval bridge for the alis CLI's own gates: auto-allowed `alis` commands are
   recorded at `~/.alis/agent-approval.json` (`permission_mode: "auto-allow"`) and the
   plugin exports `ALIS_OPENCODE=1` into every shell command, so the CLI can treat a
@@ -141,12 +134,22 @@ automatically, from any directory.
 
 ### `alis` CLI auto-approval
 
-The `"alis *": "ask"` permission pattern routes every `alis` command to the plugin's
-`permission.ask` hook, which auto-allows only a clean, single `alis <subcommand> …`
-invocation — the same conservative parser as the Claude plugin's shell hook. Anything
-chained or redirected, and the explicit-approval carve-outs (`--confirm-production`,
-`--approve`, `blocks|block uninstall --yes`), fall through to opencode's normal prompt.
-If the plugin fails to load, all `alis` commands simply prompt — safe degradation.
+Keep `"alis *": "ask"` in the host policy. The default allows only
+`alis docs [topic ...]`, `alis help [topic ...]`, `alis version`, `alis --version`
+and `alis --help`. A space-separated `ALIS_ALLOWED_SUBCMDS` list replaces those
+defaults. Review all operations under each chosen subcommand before enabling it.
+Production approvals, secret reveals and destructive block removal stay subject
+to host checks. The plugin respects host denials.
+
+### Development dependencies
+
+OpenCode supplies the host. This package imports only the TypeScript type from
+`@opencode-ai/plugin`. The peer is optional for consumers. CI uses the locked
+development dependency and root-only npm overrides for patched versions of
+cross-spawn, Effect, toml and Zod. These overrides do not update a separately
+installed host. Check that SDK separately, especially on Windows. Remove the
+overrides when upstream pins include the fixes. Run `npm ci --ignore-scripts`,
+`npm audit`, `npm run typecheck` and `npm test` before releasing.
 
 ## Repository layout
 

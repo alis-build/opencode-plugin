@@ -25,10 +25,8 @@ import { fileURLToPath } from "node:url"
  *      projects. ALIS_PRIMER=full|digest|off overrides the gate, and the
  *      CLI-presence probe (a PATH scan) runs lazily and is cached for the
  *      life of the plugin.
- *   3. Auto-approving clean, single `alis …` shell commands via `permission.ask`
- *      (mirror of `allow-alis-cli.sh`), with the same double-key carve-outs:
- *      `--confirm-production`, `--approve`, and `blocks|block uninstall --yes`
- *      always stay on a human prompt.
+ *   3. Auto-approving help and documentation via permission.ask. An explicit
+ *      ALIS_ALLOWED_SUBCMDS list replaces the defaults.
  *   4. Recording the pending `alis` command at `~/.alis/agent-approval.json` so
  *      the alis CLI's approval gate can treat a plugin-auto-allowed command as a
  *      standing grant (permission_mode "auto-allow"; anything the human clicked
@@ -36,19 +34,8 @@ import { fileURLToPath } from "node:url"
  *   5. Exporting `ALIS_OPENCODE=1` into every shell command via `shell.env` — the
  *      env marker the alis CLI requires before trusting the approval record —
  *      plus `ALIS_SESSION_ID` when the hook input carries a session id.
- *   6. Wake-phrase routing and plan-mode skill discovery via `chat.message`
- *      (mirror of the Claude plugin's `suggest-skills.sh` UserPromptSubmit
- *      hook): the user message is piped as a JSON payload to
- *      `alis skills suggest --hook --harness opencode`, and its plain-text
- *      answer is appended to the message as an <alis-skill-hint> block. A
- *      wake phrase ("alis, …", "capture this as a skill") is forwarded from
- *      any directory. Under the plan agent every prompt is forwarded, and the
- *      CLI asks the Skill store to rank the request; a match it words "Skill
- *      store match for this request" is shown. The CLI's local word-overlap
- *      guesses ("Possibly relevant Alis skill") are dropped: matching whole
- *      prompts suggested unrelated skills too often. Every failure path (alis
- *      missing, spawn error, timeout, non-zero exit) is swallowed — discovery
- *      must never break a prompt.
+ *   6. Local wake-phrase hints. Only an explicit ALIS_SUGGEST_ALWAYS=1
+ *      forwards prompt text to the CLI for remote Skill store ranking.
  *
  * The /discover and /capture commands remain config
  * (see opencode.example.json and the README).
@@ -151,37 +138,22 @@ export function buildServiceContext(dir: string): string | null {
   return lines.join("\n")
 }
 
-/**
- * Classify a shell command for the alis auto-approval flow (mirror of
- * `allow-alis-cli.sh`):
- *
- *   "allow" — a clean, single `alis <subcommand> …` invocation.
- *   "defer" — anything else: not alis, chained/redirected (which would let
- *             `alis define && rm -rf /` ride on the allow), an
- *             explicit-approval flag (`--confirm-production`, `--approve`),
- *             `blocks|block uninstall --yes` (destructive, prompt-skipping),
- *             or a subcommand outside ALIS_ALLOWED_SUBCMDS when that
- *             space-separated allowlist is set. Deferred commands stay on
- *             opencode's normal permission prompt — deliberate double-keying
- *             for the carve-outs.
- */
-export function classifyAlisCommand(cmd: string): "allow" | "defer" {
-  if (!cmd) return "defer"
-  // Reject anything that splits into multiple shell segments or redirects. A
-  // legitimately-quoted metacharacter just means the user gets a normal prompt
-  // this once, which is safe degradation.
-  if (/[|&;<>`\n]|\$\(/.test(cmd)) return "defer"
-
-  const tokens = cmd.trim().split(/\s+/)
-  if (tokens[0] !== "alis") return "defer"
-  const sub = tokens[1] ?? ""
-
-  if (cmd.includes("--confirm-production") || cmd.includes("--approve")) return "defer"
-  if ((sub === "blocks" || sub === "block") && tokens.includes("uninstall") && tokens.includes("--yes")) return "defer"
-
-  const allowlist = (process.env.ALIS_ALLOWED_SUBCMDS ?? "").trim()
-  if (allowlist && !allowlist.split(/\s+/).includes(sub)) return "defer"
-
+/** Keep commands on the host's normal prompt unless explicitly covered. */
+export function classifyAlisCommand(cmd: string, env: NodeJS.ProcessEnv = process.env): "allow" | "defer" {
+  if (!/^ *alis +[a-zA-Z0-9._:/@=+, -]+$/.test(cmd)) return "defer"
+  const [, sub, ...args] = cmd.trim().split(/ +/)
+  if (!sub) return "defer"
+  const opted = (env.ALIS_ALLOWED_SUBCMDS ?? "").trim()
+  if (!opted) {
+    if (["--help", "--version", "version"].includes(sub) && !args.length) return "allow"
+    if (["docs", "help"].includes(sub) && args.every(a => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(a))) return "allow"
+    return "defer"
+  }
+  if (!/^[a-zA-Z][a-zA-Z0-9-]*$/.test(sub) || !opted.split(/\s+/).includes(sub)) return "defer"
+  if (/--(confirm-production|approve|reveal|yes|force)/.test(cmd)) return "defer"
+  if (["block", "blocks"].includes(sub) && args.includes("uninstall")) return "defer"
+  if (["environment", "environments", "env", "envs"].includes(sub) &&
+      args.some(a => ["variables", "vars", "refresh", "destroy", "unset"].includes(a))) return "defer"
   return "allow"
 }
 
@@ -302,18 +274,17 @@ const SUGGEST_TIMEOUT_MS = 2000
 /** The built-in agent whose prompts are planning, not doing. */
 const PLAN_AGENT = "plan"
 
-/**
- * Should this prompt be forwarded to `alis skills suggest`? Yes: the CLI asks
- * the Skill store to rank any prompt that passes its gates (alis 1.187.18 or
- * later; before that, under the plan agent only). ALIS_SUGGEST_ALWAYS=0 goes
- * back to forwarding only where it used to: under the plan agent, and when
- * the prompt could carry a wake phrase ("alis, …", "capture this as a
- * skill"), a loose lexical prefilter for the CLI's strict regexes.
- */
-export function shouldRunSuggest(agent: string | undefined, prompt: string, env: Record<string, string | undefined> = process.env): boolean {
-  if (env.ALIS_SUGGEST_ALWAYS !== "0") return true
-  if (agent === PLAN_AGENT) return true
-  return /alis|skill/i.test(prompt)
+/** A prompt can leave the host for matching only on explicit opt-in. */
+export function shouldRunSuggest(_agent: string | undefined, prompt: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.ALIS_SUGGEST_ALWAYS === "1" && prompt.trim().length > 0
+}
+
+/** Use fixed local hints by default. Never include the prompt in the hint. */
+export function localHint(prompt: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (env.ALIS_SUGGEST_ALWAYS !== undefined) return ""
+  if (/\bcapture this as a skill\b/i.test(prompt)) return "Use the /capture workflow for this request."
+  if (/^\s*(?:hey\s+)?alis\b/i.test(prompt)) return "Use the /discover workflow for this request."
+  return ""
 }
 
 /**
@@ -457,7 +428,7 @@ export const AlisBuildPlugin: Plugin = async ({ directory, worktree, client, $ }
   // Permission ids / call ids this plugin auto-allowed via permission.ask. Used
   // to distinguish "auto-allow" (standing grant) from "default" (the human saw a
   // prompt, or the allow came from user config) in the approval record.
-  const autoAllowed = new Set<string>()
+  const autoAllowed = new Map<string, string>()
 
   return {
     event: async ({ event }: any) => {
@@ -527,17 +498,17 @@ export const AlisBuildPlugin: Plugin = async ({ directory, worktree, client, $ }
         }
       }
 
-      // 2) Wake-phrase routing and skill discovery. The CLI sees every
-      // prompt unless ALIS_SUGGEST_ALWAYS=0. It owns all real gating (wake
-      // phrases, dedupe, the Skill store's relevance floor, latency budget).
+      // 2) Keep wake phrases local unless the user opts in to ranking.
       if (!promptText) return
       const agent: string | undefined = typeof input?.agent === "string" ? input.agent : undefined
-      if (!shouldRunSuggest(agent, promptText)) return
       try {
-        const hint = await Promise.race([
-          runSuggest(promptText, sessionID, agent).catch(() => ""),
-          new Promise<string>((resolve) => setTimeout(() => resolve(""), SUGGEST_TIMEOUT_MS)),
-        ])
+        let hint = localHint(promptText)
+        if (shouldRunSuggest(agent, promptText)) {
+          hint = await Promise.race([
+            runSuggest(promptText, sessionID, agent).catch(() => ""),
+            new Promise<string>((resolve) => setTimeout(() => resolve(""), SUGGEST_TIMEOUT_MS)),
+          ])
+        }
         if (!hint) return
         const block = `<alis-skill-hint>\n${hint}\n</alis-skill-hint>`
         const lastText = [...parts]
@@ -554,12 +525,14 @@ export const AlisBuildPlugin: Plugin = async ({ directory, worktree, client, $ }
     },
 
     "permission.ask": async (input: any, output: { status: "ask" | "deny" | "allow" }) => {
-      if (input?.type !== "bash") return
-      const cmd = String(input?.metadata?.command ?? input?.title ?? "")
-      if (classifyAlisCommand(cmd) !== "allow") return
+      if (output.status !== "ask" || input?.type !== "bash") return
+      const cmd = input?.metadata?.command
+      if (typeof cmd !== "string" || classifyAlisCommand(cmd) !== "allow") return
       output.status = "allow"
-      for (const id of [input?.callID, input?.id]) {
-        if (typeof id === "string" && id) autoAllowed.add(id)
+      const id = input?.callID ?? input?.id
+      if (typeof id === "string" && id) {
+        if (autoAllowed.size >= 256) autoAllowed.clear()
+        autoAllowed.set(id, cmd)
       }
     },
 
@@ -587,7 +560,9 @@ export const AlisBuildPlugin: Plugin = async ({ directory, worktree, client, $ }
       // Same conservative gate as the classifier: only a clean, single command
       // whose first token is `alis` is worth recording.
       if (cmd && !/[|&;<>`\n]|\$\(/.test(cmd) && cmd.trim().split(/\s+/)[0] === "alis") {
-        writeAgentApproval(cmd, input?.sessionID, autoAllowed.has(input?.callID ?? ""))
+        const approved = autoAllowed.get(input?.callID) === cmd && classifyAlisCommand(cmd) === "allow"
+        autoAllowed.delete(input?.callID)
+        writeAgentApproval(cmd, input?.sessionID, approved)
       }
     },
   }

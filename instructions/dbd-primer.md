@@ -62,7 +62,7 @@ conversation reading is unsupported from an empty filtered help search.
 
 ## Skills — discovery is native and quiet
 
-The `/discover` command and the ambient per-prompt suggestions own skill routing for
+The `/discover` command and optional per-prompt suggestions own skill routing for
 platform-shaped work — quiet, local-first, and their own instructions carry the contract
 (an `<alis-skill-hint>` block on a message is that routing surface — follow it). Generic
 coding (Makefiles, ordinary bugs, tests, git operations, log reading) needs no discovery

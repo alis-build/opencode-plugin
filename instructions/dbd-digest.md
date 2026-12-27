@@ -40,7 +40,7 @@ version. Inspect any remaining error before further recovery; never bypass TLS.
 
 ## Skills are native
 
-The `/discover` command and the ambient per-prompt suggestions route platform-shaped work
+The `/discover` command and optional per-prompt suggestions route platform-shaped work
 to registry skills — quietly and local-first: probe `alis skills suggest "<outcome>" --json`;
 load only on a distinctive match (`distinctive` ≥ 3); no match means no skill and no
 narration. An `<alis-skill-hint>` block on a message is that routing surface — follow it.

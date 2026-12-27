@@ -1,21 +1,26 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { shouldRunSuggest, shownSuggestHint, suggestPermissionMode } from "../src/index.ts"
+import { localHint, shouldRunSuggest, shownSuggestHint, suggestPermissionMode } from "../src/index.ts"
 
-test("every prompt is forwarded, under any agent", () => {
-  assert.equal(shouldRunSuggest("build", "update the makefile", {}), true)
-  assert.equal(shouldRunSuggest(undefined, "rename this variable everywhere", {}), true)
-  assert.equal(shouldRunSuggest("plan", "put an AI reviewer on our pull requests", {}), true)
-  assert.equal(shouldRunSuggest("build", "update the makefile", { ALIS_SUGGEST_ALWAYS: "1" }), true)
+test("prompt transmission requires exact opt-in, including planning and wake phrases", () => {
+  for (const agent of ["plan", "build", undefined]) {
+    for (const text of ["update the makefile", "alis, help", "capture this as a skill"]) {
+      assert.equal(shouldRunSuggest(agent, text, {}), false)
+      for (const mode of ["0", "off", "invalid", ""]) {
+        const env = { ALIS_SUGGEST_ALWAYS: mode }
+        assert.equal(shouldRunSuggest(agent, text, env), false)
+        assert.equal(localHint(text, env), "")
+      }
+      assert.equal(shouldRunSuggest(agent, text, { ALIS_SUGGEST_ALWAYS: "1" }), true)
+    }
+  }
+  assert.equal(shouldRunSuggest("plan", "  ", { ALIS_SUGGEST_ALWAYS: "1" }), false)
 })
 
-test("ALIS_SUGGEST_ALWAYS=0 forwards only wake-phrase-shaped prompts and the plan agent's", () => {
-  const off = { ALIS_SUGGEST_ALWAYS: "0" }
-  assert.equal(shouldRunSuggest("build", "update the makefile", off), false)
-  assert.equal(shouldRunSuggest(undefined, "rename this variable everywhere", off), false)
-  assert.equal(shouldRunSuggest("build", "alis, find me a tracing skill", off), true)
-  assert.equal(shouldRunSuggest(undefined, "capture this as a skill", off), true)
-  assert.equal(shouldRunSuggest("plan", "put an AI reviewer on our pull requests", off), true)
+test("default hints use fixed local text", () => {
+  assert.equal(localHint("alis, help me", {}), "Use the /discover workflow for this request.")
+  assert.equal(localHint("capture this as a skill", {}), "Use the /capture workflow for this request.")
+  assert.equal(localHint("rename my variable", {}), "")
 })
 
 test("the plan agent reports a plan-mode payload", () => {

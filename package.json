@@ -1,6 +1,6 @@
 {
   "name": "@alis-build/opencode-plugin",
-  "version": "0.22.1",
+  "version": "0.23.0",
   "description": "Connect opencode to Alis Build through the alis CLI, workflow commands, and the Define-Build-Deploy primer.",
   "type": "module",
   "main": "src/index.ts",
@@ -33,14 +33,26 @@
     "url": "git+https://github.com/alis-build/opencode-plugin.git"
   },
   "peerDependencies": {
-    "@opencode-ai/plugin": "*"
+    "@opencode-ai/plugin": "^1.18.8"
   },
   "devDependencies": {
+    "@opencode-ai/plugin": "1.19.6",
     "@types/node": "^24",
     "typescript": "^5"
   },
   "scripts": {
     "test": "node --test --experimental-strip-types tests/*.test.ts",
     "typecheck": "tsc --noEmit"
+  },
+  "peerDependenciesMeta": {
+    "@opencode-ai/plugin": {
+      "optional": true
+    }
+  },
+  "overrides": {
+    "cross-spawn": "7.1.1",
+    "effect": "4.0.0-beta.103",
+    "toml": "5.0.1",
+    "zod": "4.6.7"
   }
 }
