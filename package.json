@@ -38,7 +38,7 @@
   "devDependencies": {
     "@opencode-ai/plugin": "1.19.6",
     "@types/node": "^24",
-    "typescript": "^5"
+    "typescript": "^7"
   },
   "scripts": {
     "test": "node --test --experimental-strip-types tests/*.test.ts",
